@@ -833,6 +833,9 @@ config LEDS_IPQ
 	  Supports 2 and 3 wire mode.
 	  Say Y to enable LEDs on IPQ SoCs.
 
+config LEDS_FAN5646
+	tristate "LED driver for the LEDS_FAN5646"
+
 comment "LED Triggers"
 source "drivers/leds/trigger/Kconfig"
 

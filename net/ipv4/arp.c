@@ -116,6 +116,12 @@
 
 #include <linux/netfilter_arp.h>
 
+#include <linux/netlink.h>
+#include <linux/kobject.h>
+struct ah_event {
+	struct sk_buff *skb;
+	struct work_struct work;
+};
 /*
  *	Interface to generic neighbour cache.
  */
@@ -126,6 +132,7 @@ static void arp_solicit(struct neighbour *neigh, struct sk_buff *skb);
 static void arp_error_report(struct neighbour *neigh, struct sk_buff *skb);
 static void parp_redo(struct sk_buff *skb);
 static int arp_is_multicast(const void *pkey);
+extern u64 uevent_next_seqnum(void);
 
 static const struct neigh_ops arp_generic_ops = {
 	.family =		AF_INET,
@@ -670,6 +677,73 @@ static bool arp_is_garp(struct net *net, struct net_device *dev,
 	return is_garp;
 }
 
+static int arp_hotplug_event_add_var(struct sk_buff *skb, const char *format, ...)
+{
+	char buf[128];
+	char *s;
+	va_list args;
+	int len;
+	va_start(args, format);
+	len = vsnprintf(buf, sizeof(buf), format, args);
+	va_end(args);
+	if (len >= sizeof(buf)) {
+		pr_err("%s: buffer size too small, buf = \"%s\"\n", __func__, buf);
+		WARN_ON(1);
+		return -ENOMEM;
+	}
+	s = skb_put(skb, len + 1);
+	strcpy(s, buf);
+	return 0;
+}
+static void arp_hotplug_work(struct work_struct *work)
+{
+	struct ah_event *event = container_of(work, struct ah_event, work);
+	int err = 0;
+	arp_hotplug_event_add_var(event->skb, "SEQNUM=%llu", uevent_next_seqnum());
+
+	NETLINK_CB(event->skb).dst_group = 1;
+	err = broadcast_uevent(event->skb, 0, 1, GFP_KERNEL);
+	if(err)
+		pr_err("%s: send netlink msg failed, err:%d\n", __func__, -err);
+	kfree(event);
+}
+int arp_hotplug_event(int add, const void *sip, u8 *smac, const char *dev)
+{
+	struct sk_buff *skb;
+	struct ah_event *event;
+	if (!sip) {
+		pr_err("%s: ip address is not available, ACTION=%s, MAC=%02x:%02x:%02x:%02x:%02x:%02x\n", __func__, add ? "add" : "del", smac[0], smac[1], smac[2], smac[3], smac[4], smac[5]);
+		return -EINVAL;
+	}
+	skb = alloc_skb(ARP_HOTPLUG_SKB_SIZE, GFP_ATOMIC);
+	if (!skb) {
+		pr_err("%s: unable to allocate SKB, ACTION=%s, IP=%pI4, MAC=%02x:%02x:%02x:%02x:%02x:%02x\n", __func__, add ? "add" : "del", sip, smac[0], smac[1], smac[2], smac[3], smac[4], smac[5]);
+		return -ENOMEM;
+	}
+	arp_hotplug_event_add_var(skb, "%s@", add ? "add" : "del");
+	arp_hotplug_event_add_var(skb, "SUBSYSTEM=%s", "arp");
+	arp_hotplug_event_add_var(skb, "ACTION=%s", add ? "add" : "del");
+	arp_hotplug_event_add_var(skb, "IP=%pI4", sip);
+	if (smac) {
+		arp_hotplug_event_add_var(skb, "MAC=%02x:%02x:%02x:%02x:%02x:%02x", 
+								smac[0], smac[1], smac[2], smac[3], smac[4], smac[5]);
+	}
+	if (dev) {
+		arp_hotplug_event_add_var(skb, "DEV=%s", dev);
+	}
+	event = kzalloc(sizeof(*event), GFP_ATOMIC);
+	if (!event) {
+		pr_err("%s: unable to allocate ah_event, ACTION=%s, IP=%pI4, MAC=%02x:%02x:%02x:%02x:%02x:%02x\n", __func__, add ? "add" : "del", sip, smac[0], smac[1], smac[2], smac[3], smac[4], smac[5]);
+		kfree(skb);
+		return -ENOMEM;
+	}
+	pr_info("%s: ACTION=%s, IP=%pI4, MAC=%02x:%02x:%02x:%02x:%02x:%02x, DEV=%s\n", __func__, add ? "add" : "del", sip, smac[0], smac[1], smac[2], smac[3], smac[4], smac[5], dev);
+	event->skb = skb;
+	INIT_WORK(&event->work, arp_hotplug_work);
+	schedule_work(&event->work);
+	return 0;
+}
+EXPORT_SYMBOL(arp_hotplug_event);
 /*
  *	Process an arp request.
  */

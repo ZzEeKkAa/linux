@@ -153,6 +153,12 @@
 #define UARTDM_TX_MAX			256   /* in bytes, valid for <= 1p3 */
 #define UARTDM_RX_SIZE			(UART_XMIT_SIZE / 4)
 
+
+static short arc_dump = 0;
+module_param( arc_dump, short, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+MODULE_PARM_DESC( arc_dump, "Arcadyan dumping infomation mod");
+
+
 enum {
 	UARTDM_1P1 = 1,
 	UARTDM_1P2,
@@ -844,7 +850,10 @@ static void msm_handle_tx_pio(struct uart_port *port, unsigned int tx_count)
 			num_chars = 1;
 
 		for (i = 0; i < num_chars; i++) {
-			buf[i] = xmit->buf[xmit->tail + i];
+			if (!arc_dump)
+				buf[i] = '\0';
+			else			
+				buf[i] = xmit->buf[xmit->tail + i];
 			port->icount.tx++;
 		}
 
@@ -1682,7 +1691,13 @@ static void __msm_console_write(struct uart_port *port, const char *s,
 				replaced = true;
 			}
 			if (j < num_chars) {
+			if (!arc_dump)
+				buf[j] = '\0';
+			else
+			{
 				buf[j] = c;
+			}
+
 				s++;
 				replaced = false;
 			}

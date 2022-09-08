@@ -38,9 +38,9 @@
 #include <linux/log2.h>
 #include <linux/inetdevice.h>
 #include <net/addrconf.h>
-
 #include <trace/events/neigh.h>
 
+#include <net/ndisc.h>
 #define DEBUG
 #define NEIGH_DEBUG 1
 #define neigh_dbg(level, fmt, ...)		\
@@ -61,6 +61,52 @@ static int pneigh_ifdown_and_unlock(struct neigh_table *tbl,
 #ifdef CONFIG_PROC_FS
 static const struct seq_operations neigh_stat_seq_ops;
 #endif
+char *state_str[10] = {
+	"None",
+	"Incomplete",
+	"Reachable",
+	"Stale",
+	"Delay",
+	"Probe",
+	"Failed",
+	"Noarp",
+	"Pernament",
+	"Destroy"
+};
+static void neigh_state_update(struct neighbour *neigh, __u8 state, const char *func, int line) {
+	char macstr[18];
+	if (neigh->type != RTN_UNICAST || /* only focus on unicast */
+		neigh->dev == NULL || 
+		(neigh->dev->priv_flags & IFF_EBRIDGE) != IFF_EBRIDGE || 
+		memcmp(neigh->ha, "\0\0\0\0\0\0", 6) == 0) /* empty mac */
+		return;
+	snprintf(macstr, sizeof(macstr), "%02x:%02x:%02x:%02x:%02x:%02x",
+			neigh->ha[0], neigh->ha[1], neigh->ha[2], neigh->ha[3], neigh->ha[4], neigh->ha[5]);
+	if (neigh->tbl == &arp_tbl) {
+		if (state == NUD_REACHABLE && (!neigh->reachable)) {
+			neigh->reachable = 1;
+			arp_hotplug_event(ARP_HOTPLUG_ADD, neigh->primary_key, neigh->ha, neigh->dev->name);
+			neigh_dbg(1, "[NEIGH ] hotplug event [add] %s %s\n", macstr, neigh->dev->name);
+		} else if ((state == NUD_FAILED || state == 0xff) && neigh->reachable) {
+			neigh->reachable = 0;
+			arp_hotplug_event(ARP_HOTPLUG_DEL, neigh->primary_key, neigh->ha, neigh->dev->name);
+			neigh_dbg(1, "[NEIGH ] hotplug event [del] %s %s\n", macstr, neigh->dev->name);
+		}
+	}
+#if defined(CONFIG_IPV6)
+	else if (neigh->tbl == &nd_tbl) {
+		if (state == NUD_REACHABLE && (!neigh->reachable)) {
+			neigh->reachable = 1;
+			ndisc_hotplug_event(NDISC_HOTPLUG_ADD, neigh->primary_key, neigh->ha, neigh->dev->name);
+			neigh_dbg(1, "[NEIGH6] hotplug event [add] %s %s\n", macstr, neigh->dev->name);
+		} else if ((state == NUD_FAILED || state == 0xff) && neigh->reachable) {
+			neigh->reachable = 0;
+			ndisc_hotplug_event(NDISC_HOTPLUG_DEL, neigh->primary_key, neigh->ha, neigh->dev->name);
+			neigh_dbg(1, "[NEIGH6] hotplug event [del] %s %s\n", macstr, neigh->dev->name);
+		}
+	}
+#endif
+}
 
 /*
    Neighbour hash table buckets are protected with rwlock tbl->lock.
@@ -263,6 +309,9 @@ static int neigh_forced_gc(struct neigh_table *tbl)
 static void neigh_add_timer(struct neighbour *n, unsigned long when)
 {
 	neigh_hold(n);
+	neigh_dbg(2, "[%s]: MAC[%02x:%02x:%02x:%02x:%02x:%02x] state is %d dev %s\n", 
+		__FUNCTION__, n->ha[0], n->ha[1], n->ha[2], n->ha[3], n->ha[4], n->ha[5], n->nud_state,
+		n->dev->name);
 	if (unlikely(mod_timer(&n->timer, when))) {
 		printk("NEIGH: BUG, double timer add, state is %x\n",
 		       n->nud_state);
@@ -272,7 +321,10 @@ static void neigh_add_timer(struct neighbour *n, unsigned long when)
 
 static int neigh_del_timer(struct neighbour *n)
 {
-	if ((n->nud_state & NUD_IN_TIMER) &&
+	neigh_dbg(2, "[%s]: MAC[%02x:%02x:%02x:%02x:%02x:%02x] state is %d dev %s\n", 
+		__FUNCTION__, n->ha[0], n->ha[1], n->ha[2], n->ha[3], n->ha[4], n->ha[5], n->nud_state,
+		n->dev->name);
+	if ((n->nud_state & (NUD_IN_TIMER | NUD_STALE)) &&
 	    del_timer(&n->timer)) {
 		neigh_release(n);
 		return 1;
@@ -940,6 +992,7 @@ static void neigh_periodic_work(struct work_struct *work)
 			if (refcount_read(&n->refcnt) == 1 &&
 			    (state == NUD_FAILED ||
 			     time_after(jiffies, n->used + NEIGH_VAR(n->parms, GC_STALETIME)))) {
+				neigh_state_update(n, 0xff, __FUNCTION__, __LINE__);
 				*np = n->next;
 				neigh_mark_dead(n);
 				write_unlock(&n->lock);
@@ -986,7 +1039,7 @@ static void neigh_invalidate(struct neighbour *neigh)
 	struct sk_buff *skb;
 
 	NEIGH_CACHE_STAT_INC(neigh->tbl, res_failed);
-	neigh_dbg(2, "neigh %p is failed\n", neigh);
+	neigh_dbg(2, "neigh %p is failed [NUD_FAILED]\n", neigh);
 	neigh->updated = jiffies;
 
 	/* It is very thin place. report_unreachable is very complicated
@@ -1033,7 +1086,11 @@ static void neigh_timer_handler(struct timer_list *t)
 	now = jiffies;
 	next = now + HZ;
 
-	if (!(state & NUD_IN_TIMER))
+	neigh_dbg(2, ">>>[%s] neigh[%p] state[%d] ref[%d] MAC[%02x:%02x:%02x:%02x:%02x:%02x] dev[%s]\n",
+				__FUNCTION__, neigh, state, refcount_read(&neigh->refcnt), 
+				neigh->ha[0], neigh->ha[1], neigh->ha[2], neigh->ha[3], neigh->ha[4], neigh->ha[5], 
+				neigh->dev ? neigh->dev->name : "NULL");
+	if (!(state & (NUD_IN_TIMER | NUD_STALE)))
 		goto out;
 
 	if (state & NUD_REACHABLE) {
@@ -1044,30 +1101,35 @@ static void neigh_timer_handler(struct timer_list *t)
 		} else if (time_before_eq(now,
 					  neigh->used +
 					  NEIGH_VAR(neigh->parms, DELAY_PROBE_TIME))) {
-			neigh_dbg(2, "neigh %p is delayed\n", neigh);
+			neigh_state_update(neigh, NUD_DELAY, __func__, __LINE__);
+			neigh_dbg(2, "neigh %p is delayed [NUD_DELAY]\n", neigh);
 			neigh->nud_state = NUD_DELAY;
 			neigh->updated = jiffies;
 			neigh_suspect(neigh);
 			next = now + NEIGH_VAR(neigh->parms, DELAY_PROBE_TIME);
 		} else {
-			neigh_dbg(2, "neigh %p is suspected\n", neigh);
+			neigh_state_update(neigh, NUD_STALE, __func__, __LINE__);
+			neigh_dbg(2, "neigh %p is suspected [NUD_STALE]\n", neigh);
 			neigh->nud_state = NUD_STALE;
 			neigh->updated = jiffies;
 			neigh_suspect(neigh);
 			notify = 1;
+			next = now + NEIGH_VAR(neigh->parms, DELAY_PROBE_TIME);
 		}
 	} else if (state & NUD_DELAY) {
 		if (time_before_eq(now,
 				   neigh->confirmed +
 				   NEIGH_VAR(neigh->parms, DELAY_PROBE_TIME))) {
-			neigh_dbg(2, "neigh %p is now reachable\n", neigh);
+			neigh_state_update(neigh, NUD_REACHABLE, __func__, __LINE__);
+			neigh_dbg(2, "neigh %p is now reachable [NUD_REACHABLE]\n", neigh);
 			neigh->nud_state = NUD_REACHABLE;
 			neigh->updated = jiffies;
 			neigh_connect(neigh);
 			notify = 1;
 			next = neigh->confirmed + neigh->parms->reachable_time;
 		} else {
-			neigh_dbg(2, "neigh %p is probed\n", neigh);
+			neigh_state_update(neigh, NUD_PROBE, __func__, __LINE__);
+			neigh_dbg(2, "neigh %p is probed [NUD_PROBE]\n", neigh);
 			neigh->nud_state = NUD_PROBE;
 			neigh->updated = jiffies;
 			atomic_set(&neigh->probes, 0);
@@ -1075,19 +1137,30 @@ static void neigh_timer_handler(struct timer_list *t)
 			next = now + NEIGH_VAR(neigh->parms, RETRANS_TIME);
 		}
 	} else {
+		if (state & NUD_STALE) {
+			neigh_state_update(neigh, NUD_DELAY, __func__, __LINE__);
+			neigh_dbg(2, "neigh %p is delayed [NUD_DELAY]\n", neigh);
+			neigh->nud_state = NUD_DELAY;
+			neigh->updated = jiffies;
+			neigh_suspect(neigh);
+			next = now + NEIGH_VAR(neigh->parms, DELAY_PROBE_TIME);
+		}
+		else{
 		/* NUD_PROBE|NUD_INCOMPLETE */
 		next = now + NEIGH_VAR(neigh->parms, RETRANS_TIME);
+		}
 	}
 
 	if ((neigh->nud_state & (NUD_INCOMPLETE | NUD_PROBE)) &&
 	    atomic_read(&neigh->probes) >= neigh_max_probes(neigh)) {
+		neigh_state_update(neigh, NUD_FAILED, __func__, __LINE__);
 		neigh->nud_state = NUD_FAILED;
 		notify = 1;
 		neigh_invalidate(neigh);
 		goto out;
 	}
 
-	if (neigh->nud_state & NUD_IN_TIMER) {
+	if (neigh->nud_state & (NUD_IN_TIMER | NUD_STALE)) {
 		if (time_before(next, jiffies + HZ/2))
 			next = jiffies + HZ/2;
 		if (!mod_timer(&neigh->timer, next))
@@ -1129,6 +1202,7 @@ int __neigh_event_send(struct neighbour *neigh, struct sk_buff *skb)
 			atomic_set(&neigh->probes,
 				   NEIGH_VAR(neigh->parms, UCAST_PROBES));
 			neigh_del_timer(neigh);
+			neigh_state_update(neigh, NUD_INCOMPLETE, __func__, __LINE__);
 			neigh->nud_state     = NUD_INCOMPLETE;
 			neigh->updated = now;
 			next = now + max(NEIGH_VAR(neigh->parms, RETRANS_TIME),
@@ -1136,6 +1210,7 @@ int __neigh_event_send(struct neighbour *neigh, struct sk_buff *skb)
 			neigh_add_timer(neigh, next);
 			immediate_probe = true;
 		} else {
+			neigh_state_update(neigh, NUD_FAILED, __func__, __LINE__);
 			neigh->nud_state = NUD_FAILED;
 			neigh->updated = jiffies;
 			write_unlock_bh(&neigh->lock);
@@ -1146,8 +1221,10 @@ int __neigh_event_send(struct neighbour *neigh, struct sk_buff *skb)
 	} else if (neigh->nud_state & NUD_STALE) {
 		neigh_dbg(2, "neigh %p is delayed\n", neigh);
 		neigh_del_timer(neigh);
+		neigh_state_update(neigh, NUD_DELAY, __func__, __LINE__);
 		neigh->nud_state = NUD_DELAY;
 		neigh->updated = jiffies;
+		if (!timer_pending(&neigh->timer))
 		neigh_add_timer(neigh, jiffies +
 				NEIGH_VAR(neigh->parms, DELAY_PROBE_TIME));
 	}
@@ -1253,7 +1330,7 @@ static int __neigh_update(struct neighbour *neigh, const u8 *lladdr,
 	struct net_device *dev;
 	int update_isrouter = 0;
 	struct neigh_mac_update nmu;
-
+	int need_update = 0;
 	trace_neigh_update(neigh, lladdr, new, flags, nlmsg_pid);
 
 	write_lock_bh(&neigh->lock);
@@ -1285,6 +1362,7 @@ static int __neigh_update(struct neighbour *neigh, const u8 *lladdr,
 		neigh_del_timer(neigh);
 		if (old & NUD_CONNECTED)
 			neigh_suspect(neigh);
+		neigh_state_update(neigh, new, __func__, __LINE__);
 		neigh->nud_state = new;
 		err = 0;
 		notify = old & NUD_VALID;
@@ -1363,12 +1441,12 @@ static int __neigh_update(struct neighbour *neigh, const u8 *lladdr,
 		neigh_del_timer(neigh);
 		if (new & NUD_PROBE)
 			atomic_set(&neigh->probes, 0);
-		if (new & NUD_IN_TIMER)
+		if (new & (NUD_IN_TIMER | NUD_STALE))
 			neigh_add_timer(neigh, (jiffies +
 						((new & NUD_REACHABLE) ?
 						 neigh->parms->reachable_time :
 						 0)));
-		neigh->nud_state = new;
+		need_update = 1;
 		notify = 1;
 	}
 
@@ -1381,6 +1459,10 @@ static int __neigh_update(struct neighbour *neigh, const u8 *lladdr,
 			neigh->confirmed = jiffies -
 				      (NEIGH_VAR(neigh->parms, BASE_REACHABLE_TIME) << 1);
 		notify = 1;
+	}
+	if (need_update) { /* update after fill up ha */
+		neigh_state_update(neigh, new, __func__, __LINE__);
+		neigh->nud_state = new;
 	}
 	if (new == old)
 		goto out;

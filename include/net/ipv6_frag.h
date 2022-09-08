@@ -99,12 +99,21 @@ ip6frag_expire_frag_queue(struct net *net, struct frag_queue *fq)
 	spin_unlock(&fq->q.lock);
 
 	icmpv6_send(head, ICMPV6_TIME_EXCEED, ICMPV6_EXC_FRAGTIME, 0);
-	kfree_skb(head);
 	goto out_rcu_unlock;
 
 out:
 	spin_unlock(&fq->q.lock);
 out_rcu_unlock:
+	if(head) {
+		const struct ipv6hdr *ipv6h = ipv6_hdr(head);
+		if(ipv6h)
+			printk_ratelimited(KERN_WARNING "[FW] detect fragment attack from %pI6c\n", &ipv6h->saddr);
+		else
+			printk_ratelimited(KERN_WARNING "[FW] detect fragment attack\n");
+		kfree_skb(head);
+	} else {
+		printk_ratelimited(KERN_WARNING "[FW] detect fragment attack\n");
+	}
 	rcu_read_unlock();
 	inet_frag_put(&fq->q);
 }

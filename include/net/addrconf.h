@@ -497,6 +497,8 @@ struct net_device *ipv6_dev_find(struct net *net, struct in6_addr *addr,
 #ifdef CONFIG_PROC_FS
 int if6_proc_init(void);
 void if6_proc_exit(void);
+int flags6_proc_init(void);
+void flags6_proc_exit(void);
 #endif
 
 #endif

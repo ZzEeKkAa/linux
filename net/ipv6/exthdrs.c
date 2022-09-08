@@ -184,7 +184,15 @@ static bool ip6_parse_tlv(const struct tlvtype_proc *procs,
 			}
 			if (curr->type < 0 &&
 			    !ip6_tlvopt_unknown(skb, off, disallow_unknowns))
+			{
+				const struct ipv6hdr *ipv6h;
+				ipv6h = ipv6_hdr(skb);
+				if(ipv6h)
+					printk_ratelimited(KERN_WARNING "[FW] detect unknow option packet from %pI6c\n", &ipv6h->saddr);
+				else
+					printk_ratelimited(KERN_WARNING "[FW] detect unknow option packet\n");
 				return false;
+			}
 
 			padlen = 0;
 		}
@@ -314,7 +322,16 @@ fail_and_free:
 #endif
 		return 1;
 	}
+	else
+	{
+		const struct ipv6hdr *ipv6h;
+		ipv6h = ipv6_hdr(skb);
+		if(ipv6h)
+			printk_ratelimited(KERN_WARNING "[FW] detect dest header with unknown option attack from %pI6c\n", &ipv6h->saddr);
+		else
+			printk_ratelimited(KERN_WARNING "[FW] detect dest header with unknown option attack\n");
 
+	}
 	__IP6_INC_STATS(net, idev, IPSTATS_MIB_INHDRERRORS);
 	return -1;
 }
@@ -848,6 +865,15 @@ fail_and_free:
 		opt = IP6CB(skb);
 		opt->nhoff = sizeof(struct ipv6hdr);
 		return 1;
+	}
+	else
+	{
+		const struct ipv6hdr *ipv6h;
+		ipv6h = ipv6_hdr(skb);
+		if(ipv6h)
+			printk_ratelimited(KERN_WARNING "[FW] detect hop-by-hop header with unknown option attack from %pI6c\n", &ipv6h->saddr);
+		else
+			printk_ratelimited(KERN_WARNING "[FW] detect hop-by-hop header with unknown option attack\n");
 	}
 	return -1;
 }

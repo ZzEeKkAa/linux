@@ -329,7 +329,13 @@ static int ipv6_frag_rcv(struct sk_buff *skb)
 	u8 nexthdr;
 
 	if (IP6CB(skb)->flags & IP6SKB_FRAGMENTED)
+	{
+		if(hdr)
+			printk_ratelimited(KERN_WARNING "[FW] detect paramter problem packet from %pI6c\n", &hdr->saddr);
+		else
+			printk_ratelimited(KERN_WARNING "[FW] detect paramter problem packet\n");
 		goto fail_hdr;
+	}
 
 	__IP6_INC_STATS(net, ip6_dst_idev(skb_dst(skb)), IPSTATS_MIB_REASMREQDS);
 

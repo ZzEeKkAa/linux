@@ -796,6 +796,8 @@ static inline size_t fdb_nlmsg_size(void)
 		+ nla_total_size(sizeof(struct nda_cacheinfo));
 }
 
+int (*arc_notify_fdb_update_callback_fun)(char *device_name,unsigned char *if_mac, int add_remove_flag ,unsigned int portno)=NULL;
+EXPORT_SYMBOL(arc_notify_fdb_update_callback_fun);
 static void fdb_notify(struct net_bridge *br,
 		       const struct net_bridge_fdb_entry *fdb, int type,
 		       bool swdev_notify)
@@ -804,6 +806,12 @@ static void fdb_notify(struct net_bridge *br,
 	struct sk_buff *skb;
 	int err = -ENOBUFS;
 
+	if (!fdb->is_local) {
+		if (fdb->dst->dev) {
+			br_fdb_hotplug_event(fdb->key.addr.addr, fdb->dst->dev->name, type);
+		}
+	}
+
 	if (swdev_notify)
 		br_switchdev_fdb_notify(fdb, type);
 
@@ -811,10 +819,30 @@ static void fdb_notify(struct net_bridge *br,
 		int event;
 		struct br_fdb_event fdb_event;
 
-		if (type == RTM_NEWNEIGH)
+		if (type == RTM_NEWNEIGH) {
 			event = BR_FDB_EVENT_ADD;
-		else
+			printk("%s[%d] ... mac: %02X:%02X:%02X:%02X:%02X:%02X is found on the interface (%s)\n", __FUNCTION__, __LINE__
+					, fdb->key.addr.addr[0], fdb->key.addr.addr[1], fdb->key.addr.addr[2], fdb->key.addr.addr[3], fdb->key.addr.addr[4], fdb->key.addr.addr[5], fdb->dst->dev->name);
+			if(fdb->dst->dev != NULL && fdb->dst->dev->dev_addr != NULL && memcmp(fdb->key.addr.addr, fdb->dst->dev->dev_addr, 6) != 0) {
+				printk("%s[%d] ... mac: %02X:%02X:%02X:%02X:%02X:%02X is added on the interface (%s)\n", __FUNCTION__, __LINE__
+					, fdb->key.addr.addr[0], fdb->key.addr.addr[1], fdb->key.addr.addr[2], fdb->key.addr.addr[3], fdb->key.addr.addr[4], fdb->key.addr.addr[5], fdb->dst->dev->name);
+				if(arc_notify_fdb_update_callback_fun){
+					arc_notify_fdb_update_callback_fun(fdb->dst->dev->name,fdb->key.addr.addr,1,fdb->dst->dev->ifindex);
+				}
+			}
+		}
+		else {
 			event = BR_FDB_EVENT_DEL;
+			printk("%s[%d] ... mac: %02X:%02X:%02X:%02X:%02X:%02X is found on the interface (%s)\n", __FUNCTION__, __LINE__,
+					fdb->key.addr.addr[0], fdb->key.addr.addr[1], fdb->key.addr.addr[2], fdb->key.addr.addr[3], fdb->key.addr.addr[4], fdb->key.addr.addr[5], fdb->dst->dev->name);
+			if(fdb->dst->dev != NULL && fdb->dst->dev->dev_addr != NULL && memcmp(fdb->key.addr.addr, fdb->dst->dev->dev_addr, 6) != 0) {
+				printk("%s[%d] ... mac: %02X:%02X:%02X:%02X:%02X:%02X is ready to delete on the interface (%s)\n", __FUNCTION__, __LINE__
+						, fdb->key.addr.addr[0], fdb->key.addr.addr[1], fdb->key.addr.addr[2], fdb->key.addr.addr[3], fdb->key.addr.addr[4], fdb->key.addr.addr[5], fdb->dst->dev->name);
+				if(arc_notify_fdb_update_callback_fun){
+					arc_notify_fdb_update_callback_fun(fdb->dst->dev->name,fdb->key.addr.addr,0,fdb->dst->dev->ifindex);
+				}
+			}
+		}
 
 		fdb_event.dev = fdb->dst->dev;
 		ether_addr_copy(fdb_event.addr, fdb->key.addr.addr);

@@ -20,6 +20,7 @@ obj-y			:= debug-monitors.o entry.o irq.o fpsimd.o		\
 			   cpufeature.o alternative.o cacheinfo.o		\
 			   smp.o smp_spin_table.o topology.o smccc-call.o	\
 			   syscall.o
+obj-y		+= k_arc_kernel_callback.o
 
 extra-$(CONFIG_EFI)			:= efi-entry.o
 

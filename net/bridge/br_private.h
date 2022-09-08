@@ -20,6 +20,14 @@
 #include <linux/refcount.h>
 #include <linux/export.h>
 #include <linux/netfilter.h>
+#include <linux/netlink.h>
+#include <linux/kobject.h>
+
+struct ah_event {
+	struct sk_buff *skb;
+	struct work_struct work;
+};
+#define BR_FDB_HOTPLUG_SKB_SIZE    512
 
 #define BR_HASH_BITS 8
 #define BR_HASH_SIZE (1 << BR_HASH_BITS)
@@ -286,6 +294,8 @@ struct net_bridge_port {
 
 #define br_auto_port(p) ((p)->flags & BR_AUTO_MASK)
 #define br_promisc_port(p) ((p)->flags & BR_PROMISC)
+
+#define br_port_exists(dev) (dev->priv_flags & IFF_BRIDGE_PORT)
 
 static inline struct net_bridge_port *br_port_get_rcu(const struct net_device *dev)
 {
@@ -593,6 +603,70 @@ int br_fdb_external_learn_del(struct net_bridge *br, struct net_bridge_port *p,
 void br_fdb_offloaded_set(struct net_bridge *br, struct net_bridge_port *p,
 			  const unsigned char *addr, u16 vid, bool offloaded);
 
+static int br_fdb_hotplug_event_add_var(struct sk_buff *skb, const char *format, ...)
+{
+	char buf[128];
+	char *s;
+	va_list args;
+	int len;
+	va_start(args, format);
+	len = vsnprintf(buf, sizeof(buf), format, args);
+	va_end(args);
+	if (len >= sizeof(buf)) {
+		pr_err("%s: buffer size too small, buf = \"%s\"\n", __func__, buf);
+		WARN_ON(1);
+		return -ENOMEM;
+	}
+	s = skb_put(skb, len + 1);
+	strcpy(s, buf);
+	return 0;
+}
+static void br_fdb_hotplug_work(struct work_struct *work)
+{
+	struct ah_event *event = container_of(work, struct ah_event, work);
+	int err = 0;
+	NETLINK_CB(event->skb).dst_group = 1;
+	err = broadcast_uevent(event->skb, 0, 1, GFP_KERNEL);
+	if(err)
+		pr_err("%s: send netlink msg failed, err:%d\n", __func__, -err);
+	kfree(event);
+}
+static inline int br_fdb_hotplug_event(const unsigned char *smac, const char *dev, int type)
+{
+	struct sk_buff *skb;
+	struct ah_event *event;
+	skb = alloc_skb(BR_FDB_HOTPLUG_SKB_SIZE, GFP_ATOMIC);
+	if (!skb) {
+		pr_err("%s: unable to allocate SKB, RDEV=%s, MAC=%02x:%02x:%02x:%02x:%02x:%02x\n", __func__, dev,  smac[0], smac[1], smac[2], smac[3], smac[4], smac[5]);
+		return -ENOMEM;
+	}
+	br_fdb_hotplug_event_add_var(skb, "%s@", "new");
+	br_fdb_hotplug_event_add_var(skb, "SUBSYSTEM=%s", "br_fdb");
+	if (smac) {
+		br_fdb_hotplug_event_add_var(skb, "MAC=%02x:%02x:%02x:%02x:%02x:%02x", 
+								smac[0], smac[1], smac[2], smac[3], smac[4], smac[5]);
+	}
+	if (dev) {
+		br_fdb_hotplug_event_add_var(skb, "RDEV=%s", dev);
+	}
+	if(type == RTM_DELNEIGH){
+		br_fdb_hotplug_event_add_var(skb, "ACTION=%s", "del");
+	}
+	else if(type == RTM_NEWNEIGH){
+		br_fdb_hotplug_event_add_var(skb, "ACTION=%s", "add");
+	}
+	event = kzalloc(sizeof(*event), GFP_ATOMIC);
+	if (!event) {
+		pr_err("%s: unable to allocate ah_event, RDEV=%s, MAC=%02x:%02x:%02x:%02x:%02x:%02x\n", __func__, dev,  smac[0], smac[1], smac[2], smac[3], smac[4], smac[5]);
+		kfree(skb);
+		return -ENOMEM;
+	}
+	pr_info("%s: RDEV=%s, ACTION=%s, MAC=%02x:%02x:%02x:%02x:%02x:%02x\n", __func__, dev, (type == RTM_NEWNEIGH) ? "add" : "del", smac[0], smac[1], smac[2], smac[3], smac[4], smac[5]);
+	event->skb = skb;
+	INIT_WORK(&event->work, br_fdb_hotplug_work);
+	schedule_work(&event->work);
+	return 0;
+}
 /* br_forward.c */
 enum br_pkt_type {
 	BR_PKT_UNICAST,

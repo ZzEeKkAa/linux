@@ -424,6 +424,10 @@ void mmc_wait_for_req_done(struct mmc_host *host, struct mmc_request *mrq)
 		    mmc_card_removed(host->card))
 			break;
 
+		if (cmd->opcode == 13) {
+			msleep(25);
+		}
+
 		mmc_retune_recheck(host);
 
 		pr_debug("%s: req failed (CMD%u): %d, retrying...\n",
@@ -642,7 +646,14 @@ int mmc_wait_for_cmd(struct mmc_host *host, struct mmc_command *cmd, int retries
 	WARN_ON(!host->claimed);
 
 	memset(cmd->resp, 0, sizeof(cmd->resp));
-	cmd->retries = retries;
+	if(cmd->opcode == 13 && cmd->retries <= 3)
+	{
+		cmd->retries = 16;
+	}
+	else
+	{
+		cmd->retries = retries;
+	}
 
 	mrq.cmd = cmd;
 	cmd->data = NULL;

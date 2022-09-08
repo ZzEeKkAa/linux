@@ -90,6 +90,14 @@
 #include <linux/seq_file.h>
 #include <linux/export.h>
 
+#define ACONF_DEBUG 2
+
+#if ACONF_DEBUG >= 3
+#define ADBG(fmt, ...) printk(fmt, ##__VA_ARGS__)
+#else
+#define ADBG(fmt, ...) do { if (0) printk(fmt, ##__VA_ARGS__); } while (0)
+#endif
+
 #define	INFINITY_LIFE_TIME	0xFFFFFFFF
 
 #define IPV6_MAX_STRLEN \
@@ -2812,6 +2820,7 @@ void addrconf_prefix_rcv(struct net_device *dev, u8 *opt, int len, bool sllao)
 		}
 		net_dbg_ratelimited("IPv6 addrconf: prefix with wrong length %d\n",
 				    pinfo->prefix_len);
+		printk_ratelimited(KERN_WARNING "[FW] detect RA attack of prefix with wrong length\n");
 		goto put;
 
 ok:
@@ -4412,6 +4421,65 @@ void if6_proc_exit(void)
 {
 	unregister_pernet_subsys(&if6_proc_net_ops);
 }
+
+static int flags6_seq_show(struct seq_file *seq, void *v)
+{
+	struct inet6_ifaddr *ifp = (struct inet6_ifaddr *)v;
+	seq_printf(seq, "%pi6 %02x %02x %02x %02x %02x %08x %8s %pi6\n",
+			&ifp->addr,
+			ifp->idev->dev->ifindex,
+			ifp->prefix_len,
+			ifp->scope,
+			(u8) ifp->flags,
+			ifp->idev->rs_probes,
+			ifp->idev->if_flags,
+			ifp->idev->dev->name,
+			&ifp->idev->radvd_addr);
+	return 0;
+}
+
+static const struct seq_operations flags6_seq_ops = {
+	.start	= if6_seq_start,
+	.next	= if6_seq_next,
+	.show	= flags6_seq_show,
+	.stop	= if6_seq_stop,
+};
+
+static int __net_init flags6_proc_net_init(struct net *net)
+{
+	//if (!proc_net_fops_create(net, "if_flags6", S_IRUGO, &flags6_fops))
+	//if (!proc_create("if_flags6", S_IRUGO, net->proc_net, &flags6_fops))
+	if (!proc_create_net("if_flags6", 0444, net->proc_net, &flags6_seq_ops,
+			sizeof(struct if6_iter_state)))
+	{
+		ADBG(KERN_DEBUG "%s error\n", __FUNCTION__);
+		return -ENOMEM;
+	}
+	ADBG(KERN_DEBUG "%s ok\n", __FUNCTION__);
+	return 0;
+}
+
+static void __net_exit flags6_proc_net_exit(struct net *net)
+{
+       remove_proc_entry("if_flags6", net->proc_net);
+}
+
+static struct pernet_operations flags6_proc_net_ops= {
+       .init = flags6_proc_net_init,
+       .exit = flags6_proc_net_exit,
+};
+
+
+int __init flags6_proc_init(void)
+{
+	return register_pernet_subsys(&flags6_proc_net_ops);
+}
+
+void flags6_proc_exit(void)
+{
+	unregister_pernet_subsys(&flags6_proc_net_ops);
+}
+
 #endif	/* CONFIG_PROC_FS */
 
 #if IS_ENABLED(CONFIG_IPV6_MIP6)

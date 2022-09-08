@@ -221,7 +221,10 @@ static struct sk_buff *ip6_rcv_core(struct sk_buff *skb, struct net_device *dev,
 	 * packets or appear in any Routing header.
 	 */
 	if (ipv6_addr_is_multicast(&hdr->saddr))
+	{
+		printk_ratelimited(KERN_WARNING "[FW] detect remote smurfer attack from %pI6c\n", &hdr->saddr);
 		goto err;
+	}
 
 	skb->transport_header = skb->network_header + sizeof(*hdr);
 	IP6CB(skb)->nhoff = offsetof(struct ipv6hdr, nexthdr);
@@ -451,6 +454,7 @@ int ip6_input(struct sk_buff *skb)
 		       ip6_input_finish);
 }
 EXPORT_SYMBOL_GPL(ip6_input);
+extern int ndisc_save_addr(struct sk_buff *skb);
 
 int ip6_mc_input(struct sk_buff *skb)
 {
@@ -458,6 +462,8 @@ int ip6_mc_input(struct sk_buff *skb)
 	const struct ipv6hdr *hdr;
 	struct net_device *dev;
 	bool deliver;
+
+	ndisc_save_addr(skb);
 
 	__IP6_UPD_PO_STATS(dev_net(skb_dst(skb)->dev),
 			 __in6_dev_get_safely(skb->dev), IPSTATS_MIB_INMCAST,

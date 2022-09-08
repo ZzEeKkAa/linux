@@ -68,6 +68,12 @@
 
 #include <linux/netfilter.h>
 #include <linux/netfilter_ipv6.h>
+#include <linux/netlink.h>
+#include <linux/kobject.h>
+struct nh_event {
+	struct sk_buff *skb;
+	struct work_struct work;
+};
 
 static u32 ndisc_hash(const void *pkey,
 		      const struct net_device *dev,
@@ -141,7 +147,174 @@ struct neigh_table nd_tbl = {
 	.gc_thresh3 =	1024,
 };
 EXPORT_SYMBOL_GPL(nd_tbl);
+struct mac2v6addr
+{
+	unsigned char mac[6];
+	struct in6_addr addr;
+	unsigned long hittime;
+};
 
+struct mac2v6addr_table
+{
+	int idx;
+	int isWrap;
+	struct mac2v6addr entry[256];
+};
+
+struct mac2v6addr_table m2v6tbl;
+struct mac2v6addr_table m2v6lltbl;
+struct mac2v6addr_table m2v6ultbl;
+
+static int mac2v6addr_InsertTbl(unsigned char *mac, struct in6_addr *addr)
+{
+	int i, count;
+	struct mac2v6addr *entry;
+	struct mac2v6addr_table *tbl;
+
+	if (addr->s6_addr16[0] == htons(0xfe80))
+		tbl = &m2v6lltbl;
+	else if (addr->s6_addr[0] == 0xfd)
+		tbl = &m2v6ultbl;
+	else
+		tbl = &m2v6tbl;
+
+	if (tbl->isWrap == 1)
+		count = 256;
+	else
+		count = tbl->idx;
+
+	for (i=0; i<count; i++)
+	{
+		entry = &tbl->entry[i];
+		if (memcmp(mac, entry->mac, 6) == 0)
+		{
+        #if 0 // #To get the ipv6 address used for Internet access.
+			if (memcmp(mac+3, &entry->addr.s6_addr[13], 3) == 0)
+				; //keep the v6 IP with mac entry.
+			else
+        #endif
+				memcpy(&entry->addr.s6_addr[0], addr, 16);
+			entry->hittime = jiffies;
+			return 0;
+		}
+	}
+
+	if (i == count)
+	{
+		entry = &tbl->entry[tbl->idx];
+		memcpy(&entry->mac[0], mac, 6);
+		memcpy(&entry->addr.s6_addr[0], addr, 16);
+		entry->hittime = jiffies;
+		if (tbl->idx == 255)
+		{
+			tbl->idx = 0;
+			tbl->isWrap = 1;
+		}
+		else
+			tbl->idx++;
+	}
+
+	return 0;
+}
+
+int ndisc_save_addr(struct sk_buff *skb)
+{
+	struct nd_msg *msg;
+	struct in6_addr *saddr = &ipv6_hdr(skb)->saddr;
+	struct ethhdr *ethheader = (struct ethhdr *)eth_hdr(skb);
+	u8 nexthdr = ipv6_hdr(skb)->nexthdr;
+	int dad = ipv6_addr_any(saddr);
+
+	if (dad == 0)
+	{
+		return 0;
+	}
+	
+	msg = (struct nd_msg *)skb_transport_header(skb);
+	if (nexthdr == IPPROTO_ICMPV6 &&  msg->icmph.icmp6_type == NDISC_NEIGHBOUR_SOLICITATION)
+	{
+		mac2v6addr_InsertTbl(ethheader->h_source, &msg->target);
+	}
+
+	return 0;
+}
+
+static char *ndisc_action_string(int action)
+{
+	switch (action) {
+		case NDISC_HOTPLUG_ADD:
+			return "add";
+		case NDISC_HOTPLUG_DEL:
+			return "del";
+		case NDISC_HOTPLUG_ADD_DEFGW:
+			return "addgw";
+		case NDISC_HOTPLUG_DEL_DEFGW:
+			return "delgw";
+		default:
+			return "unknown";
+	}
+}
+static int ndisc_hotplug_event_add_var(struct sk_buff *skb, const char *format, ...)
+{
+	char buf[128];
+	char *s;
+	va_list args;
+	int len;
+	va_start(args, format);
+	len = vsnprintf(buf, sizeof(buf), format, args);
+	va_end(args);
+	if (len >= sizeof(buf)) {
+		pr_err("%s: buffer size too small\n", __func__);
+		WARN_ON(1);
+		return -ENOMEM;
+	}
+	s = skb_put(skb, len + 1);
+	strcpy(s, buf);
+	return 0;
+}
+static void ndisc_hotplug_work(struct work_struct *work)
+{
+	struct nh_event *event = container_of(work, struct nh_event, work);
+	ndisc_hotplug_event_add_var(event->skb, "SEQNUM=%llu", uevent_next_seqnum());
+	NETLINK_CB(event->skb).dst_group = 1;
+	broadcast_uevent(event->skb, 0, 1, GFP_KERNEL);
+	kfree(event);
+}
+int ndisc_hotplug_event(int action, const void *sip, u8 *smac, const char *dev)
+{
+	struct sk_buff *skb;
+	struct nh_event *event;
+	if (!sip) {
+		pr_err("%s: ip6 address is not available\n", __func__);
+		return -EINVAL;
+	}
+	skb = alloc_skb(NDISC_HOTPLUG_SKB_SIZE, GFP_ATOMIC);
+	if (!skb) {
+		pr_err("%s: unable to allocate SKB\n", __func__);
+		return -ENOMEM;
+	}
+	ndisc_hotplug_event_add_var(skb, "%s@", (action % 2) == 0 ? "del" : "add");
+	ndisc_hotplug_event_add_var(skb, "SUBSYSTEM=%s", "ndisc");
+	ndisc_hotplug_event_add_var(skb, "ACTION=%s", ndisc_action_string(action));
+	ndisc_hotplug_event_add_var(skb, "IP6=%pI6", sip);
+	if (smac) {
+		ndisc_hotplug_event_add_var(skb, "MAC=%02x:%02x:%02x:%02x:%02x:%02x", 
+								smac[0], smac[1], smac[2], smac[3], smac[4], smac[5]);
+	}
+	if (dev) {
+		ndisc_hotplug_event_add_var(skb, "DEV=%s", dev);
+	}
+	event = kzalloc(sizeof(*event), GFP_ATOMIC);
+	if (!event) {
+		kfree(skb);
+		return -ENOMEM;
+	}
+	pr_info("%s: ACTION=%s, IP=%pI6, MAC=%02x:%02x:%02x:%02x:%02x:%02x, DEV=%s\n", __func__, ndisc_action_string(action), sip, smac[0], smac[1], smac[2], smac[3], smac[4], smac[5], dev);
+	event->skb = skb;
+	INIT_WORK(&event->work, ndisc_hotplug_work);
+	schedule_work(&event->work);
+	return 0;
+}
 void __ndisc_fill_addr_option(struct sk_buff *skb, int type, void *data,
 			      int data_len, int pad)
 {
@@ -1189,6 +1362,10 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 	ND_PRINTK(2, info,
 		  "RA: %s, dev: %s\n",
 		  __func__, skb->dev->name);
+	if (!ndisc_parse_options(skb->dev, opt, optlen, &ndopts)) {
+		printk_ratelimited(KERN_WARNING "[FW] detect attack with invalid unknown options from %pI6c\n", &ipv6_hdr(skb)->saddr);
+		return;
+	}
 	if (!(ipv6_addr_type(&ipv6_hdr(skb)->saddr) & IPV6_ADDR_LINKLOCAL)) {
 		ND_PRINTK(2, warn, "RA: source address is not link-local\n");
 		return;
@@ -1217,6 +1394,7 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 	}
 
 	if (!ndisc_parse_options(skb->dev, opt, optlen, &ndopts)) {
+		printk_ratelimited(KERN_WARNING "[FW] detect RA attack with invalid unknown options from %pI6c\n", &ipv6_hdr(skb)->saddr);
 		ND_PRINTK(2, warn, "RA: invalid ND options\n");
 		return;
 	}
@@ -1321,6 +1499,7 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 				  __func__);
 			return;
 		}
+		memcpy(&in6_dev->radvd_addr, &ipv6_hdr(skb)->saddr, sizeof(struct in6_addr));
 
 		neigh = ip6_neigh_lookup(&rt->fib6_nh->fib_nh_gw6,
 					 rt->fib6_nh->fib_nh_dev, NULL,
@@ -1368,6 +1547,7 @@ skip_defrtr:
 			send_ifinfo_notify = true;
 		}
 
+		memcpy(&in6_dev->radvd_addr, &ipv6_hdr(skb)->saddr, sizeof(struct in6_addr));
 		rtime = ntohl(ra_msg->reachable_time);
 		if (rtime && rtime/1000 < MAX_SCHEDULE_TIMEOUT/(3*HZ)) {
 			rtime = (rtime*HZ)/1000;
@@ -1915,6 +2095,142 @@ static struct pernet_operations ndisc_net_ops = {
 	.exit = ndisc_net_exit,
 };
 
+static int mac2v6addr_seq_show(struct seq_file *seq, void *v)
+{
+	int i, count;
+	struct mac2v6addr *entry;
+	char macaddr[18];
+
+	if (m2v6tbl.isWrap == 1)
+		count = 256;
+	else
+		count = m2v6tbl.idx;
+
+	for (i=0; i<count; i++)
+	{
+		entry = &m2v6tbl.entry[i];
+		snprintf(macaddr, 18, "%02x:%02x:%02x:%02x:%02x:%02x", entry->mac[0], entry->mac[1], entry->mac[2],
+			entry->mac[3], entry->mac[4], entry->mac[5]);
+		seq_printf(seq, "%s %pI6c %u\n", macaddr, &entry->addr, (unsigned int)((jiffies - entry->hittime) / HZ));
+	}
+
+	return 0;
+}
+
+static int mac2v6lladdr_seq_show(struct seq_file *seq, void *v)
+{
+	int i, count;
+	struct mac2v6addr *entry;
+	char macaddr[18];
+
+	if (m2v6lltbl.isWrap == 1)
+		count = 256;
+	else
+		count = m2v6lltbl.idx;
+
+	for (i=0; i<count; i++)
+	{
+		entry = &m2v6lltbl.entry[i];
+		snprintf(macaddr, 18, "%02x:%02x:%02x:%02x:%02x:%02x", entry->mac[0], entry->mac[1], entry->mac[2],
+			entry->mac[3], entry->mac[4], entry->mac[5]);
+		seq_printf(seq, "%s %pI6c %u\n", macaddr, &entry->addr, (unsigned int)((jiffies - entry->hittime) / HZ));
+	}
+
+	return 0;
+}
+
+static int mac2v6uladdr_seq_show(struct seq_file *seq, void *v)
+{
+	int i, count;
+	struct mac2v6addr *entry;
+	char macaddr[18];
+
+	if (m2v6ultbl.isWrap == 1)
+		count = 256;
+	else
+		count = m2v6ultbl.idx;
+
+	for (i=0; i<count; i++)
+	{
+		entry = &m2v6ultbl.entry[i];
+		snprintf(macaddr, 18, "%02x:%02x:%02x:%02x:%02x:%02x", entry->mac[0], entry->mac[1], entry->mac[2],
+			entry->mac[3], entry->mac[4], entry->mac[5]);
+		seq_printf(seq, "%s %pI6c %u\n", macaddr, &entry->addr, (unsigned int)((jiffies - entry->hittime) / HZ));
+	}
+
+	return 0;
+}
+
+static int mac2v6addr_seq_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, mac2v6addr_seq_show, NULL);
+}
+
+static int mac2v6lladdr_seq_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, mac2v6lladdr_seq_show, NULL);
+}
+
+static int mac2v6uladdr_seq_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, mac2v6uladdr_seq_show, NULL);
+}
+
+static const struct file_operations mac2v6addr_seq_fops = {
+	.owner	 = THIS_MODULE,
+	.open	 =  mac2v6addr_seq_open,
+	.read	 = seq_read,
+	.llseek	 = seq_lseek,
+	.release = single_release,
+};
+
+static const struct file_operations mac2v6lladdr_seq_fops = {
+	.owner	 = THIS_MODULE,
+	.open	 =  mac2v6lladdr_seq_open,
+	.read	 = seq_read,
+	.llseek	 = seq_lseek,
+	.release = single_release,
+};
+
+static const struct file_operations mac2v6uladdr_seq_fops = {
+	.owner	 = THIS_MODULE,
+	.open	 =  mac2v6uladdr_seq_open,
+	.read	 = seq_read,
+	.llseek	 = seq_lseek,
+	.release = single_release,
+};
+
+static int __net_init mac2v6addr_proc_init_net(struct net *net)
+{
+	if (!proc_create("mac2v6addr", S_IRUGO, net->proc_net,
+		&mac2v6addr_seq_fops))
+	return -ENOMEM;
+	if (!proc_create("mac2v6lladdr", S_IRUGO, net->proc_net,
+			&mac2v6lladdr_seq_fops))
+		return -ENOMEM;
+
+	if (!proc_create("mac2v6uladdr", S_IRUGO, net->proc_net,
+			&mac2v6uladdr_seq_fops))
+		return -ENOMEM;
+	memset(&m2v6tbl, 0, sizeof(m2v6tbl));
+	memset(&m2v6lltbl, 0, sizeof(m2v6lltbl));
+	memset(&m2v6ultbl, 0, sizeof(m2v6ultbl));
+
+	return 0;
+}
+
+static void __net_exit mac2v6addr_proc_exit_net(struct net *net)
+{
+	remove_proc_entry("mac2v6addr", net->proc_net);
+	remove_proc_entry("mac2v6lladdr", net->proc_net);
+	remove_proc_entry("mac2v6uladdr", net->proc_net);
+}
+
+static struct pernet_operations mac2v6addr_proc_ops = {
+	.init = mac2v6addr_proc_init_net,
+	.exit = mac2v6addr_proc_exit_net,
+};
+
 int __init ndisc_init(void)
 {
 	int err;
@@ -1926,6 +2242,9 @@ int __init ndisc_init(void)
 	 * Initialize the neighbour table
 	 */
 	neigh_table_init(NEIGH_ND_TABLE, &nd_tbl);
+	err = register_pernet_subsys(&mac2v6addr_proc_ops);
+	if (err)
+		return err;
 
 #ifdef CONFIG_SYSCTL
 	err = neigh_sysctl_register(NULL, &nd_tbl.parms,

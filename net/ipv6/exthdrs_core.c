@@ -203,6 +203,9 @@ int ipv6_find_hdr(const struct sk_buff *skb, unsigned int *offset,
 		nexthdr = ip6->nexthdr;
 	}
 
+	int hdr_count=0;
+	const struct ipv6hdr *ipv6h;
+	ipv6h = ipv6_hdr(skb);
 	do {
 		struct ipv6_opt_hdr _hdr, *hp;
 		unsigned int hdrlen;
@@ -262,6 +265,22 @@ int ipv6_find_hdr(const struct sk_buff *skb, unsigned int *offset,
 			}
 			hdrlen = 8;
 		} else if (nexthdr == NEXTHDR_AUTH) {
+			__be16 frag_off;
+			int hdr_len;
+			int ptr=(u8 *)(ipv6_hdr(skb) + 1) - skb->data;
+			u8 hdr_next = ipv6_hdr(skb)->nexthdr;;
+			const struct icmp6hdr *icmp6h;
+
+			hdr_len=ipv6_skip_exthdr(skb, ptr, &hdr_next, &frag_off);
+			if (hdr_len >= 0 && hdr_next == IPPROTO_ICMPV6)
+			{
+				icmp6h = (struct icmp6hdr *)(skb->data + hdr_len);
+				if(icmp6h->icmp6_type == ICMPV6_ECHO_REQUEST)
+				{
+					printk_ratelimited(KERN_WARNING "[FW] detect auth header with ping option attack from %pI6c\n", &ipv6h->saddr);
+					return -EBADMSG;
+				}
+			}
 			if (flags && (*flags & IP6_FH_F_AUTH) && (target < 0))
 				break;
 			hdrlen = ipv6_authlen(hp);
@@ -273,6 +292,11 @@ int ipv6_find_hdr(const struct sk_buff *skb, unsigned int *offset,
 			start += hdrlen;
 		}
 	} while (!found);
+	if(hdr_count >= 170)
+	{
+		printk_ratelimited(KERN_WARNING "[FW] detect large extern header attack from %pI6c\n", &ipv6h->saddr);
+		return -EBADMSG;
+	}
 
 	*offset = start;
 	return nexthdr;

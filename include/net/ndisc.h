@@ -501,4 +501,12 @@ int ndisc_ifinfo_sysctl_strategy(struct ctl_table *ctl,
 
 void inet6_ifinfo_notify(int event, struct inet6_dev *idev);
 
+#define NDISC_HOTPLUG_SKB_SIZE  512
+enum {
+        NDISC_HOTPLUG_DEL = 0,
+        NDISC_HOTPLUG_ADD,
+        NDISC_HOTPLUG_DEL_DEFGW,
+        NDISC_HOTPLUG_ADD_DEFGW
+};
+extern int ndisc_hotplug_event(int add, const void *sip, u8 *smac, const char *dev);
 #endif

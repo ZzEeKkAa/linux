@@ -22,6 +22,23 @@
 #include "br_private.h"
 #include "br_private_tunnel.h"
 
+int (*arc_discover_rcv_trigger_callback_fun)(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt, struct net_device *orig_dev) = NULL;
+EXPORT_SYMBOL(arc_discover_rcv_trigger_callback_fun);
+
+unsigned int arc_linux_net_debug_level=255;
+
+int arc_linux_obtain_net_debug_level(void){
+	return(arc_linux_net_debug_level);
+}
+EXPORT_SYMBOL(arc_linux_obtain_net_debug_level);
+
+unsigned int arc_linux_set_net_debug_level(unsigned int debug_level){
+	arc_linux_net_debug_level=debug_level;
+	printk("%s[%d] : arc_linux_net_debug_level (%d)\n",__FUNCTION__,__LINE__,arc_linux_net_debug_level); 
+	return(arc_linux_net_debug_level);
+}
+EXPORT_SYMBOL(arc_linux_set_net_debug_level);
+
 static int
 br_netif_receive_skb(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
@@ -294,6 +311,25 @@ rx_handler_result_t br_handle_frame(struct sk_buff **pskb)
 	struct sk_buff *skb = *pskb;
 	const unsigned char *dest = eth_hdr(skb)->h_dest;
 
+	if(arc_linux_obtain_net_debug_level()==126){
+		unsigned char *ptr=NULL;
+		int k=0;
+		ptr=(unsigned char *) (skb->data-14);
+		if (ptr!=NULL && arc_linux_obtain_net_debug_level()==126) {
+			// Dump previous 60 bytes     
+			printk(" RX  Interface_name : %s \n",skb->dev->name); 	
+			printk(" \nRX  DA: %02X:%02X:%02X:%02X:%02X:%02X, SA: %02X:%02X:%02X:%02X:%02X:%02X\n",
+								   ptr[0],ptr[1],ptr[2],ptr[3],ptr[4],ptr[5],ptr[6],ptr[7],ptr[8],ptr[9],ptr[10],ptr[11]); 
+		
+			for (k=0;k<46;k++) {
+				if(k!=0 && (k%16)==0){
+					printk("\n");
+				}
+				printk("%02X ",ptr[12+k]);
+			}
+			printk("\n");
+		}
+	}
 	if (unlikely(skb->pkt_type == PACKET_LOOPBACK))
 		return RX_HANDLER_PASS;
 
@@ -374,6 +410,19 @@ rx_handler_result_t br_handle_frame(struct sk_buff **pskb)
 	}
 
 forward:
+#if 1	
+		if (arc_discover_rcv_trigger_callback_fun){
+			switch(arc_discover_rcv_trigger_callback_fun(skb,NULL,NULL,NULL))
+			{
+			case 0:
+				return RX_HANDLER_CONSUMED;
+			case 1:
+				break;
+			default:
+				goto drop;
+			}
+		}
+#endif
 	switch (p->state) {
 	case BR_STATE_DISABLED:
 		if (skb->protocol == htons(ETH_P_PAE)) {

@@ -86,6 +86,7 @@ void dump_backtrace(struct pt_regs *regs, struct task_struct *tsk)
 {
 	struct stackframe frame;
 	int skip = 0;
+	time64_t now;
 
 	pr_debug("%s(regs = %p tsk = %p)\n", __func__, regs, tsk);
 
@@ -113,7 +114,8 @@ void dump_backtrace(struct pt_regs *regs, struct task_struct *tsk)
 				thread_saved_fp(tsk),
 				thread_saved_pc(tsk));
 	}
-
+	now = ktime_get_seconds();
+	pr_emerg("Timestamp: %llu\n", now);
 	printk("Call trace:\n");
 	do {
 		/* skip until specified stack frame */

@@ -78,6 +78,7 @@ struct spidev_data {
 	u32			speed_hz;
 };
 
+static struct spidev_data      *gSpidev;
 static LIST_HEAD(device_list);
 static DEFINE_MUTEX(device_list_lock);
 
@@ -685,6 +686,21 @@ static const struct of_device_id spidev_dt_ids[] = {
 MODULE_DEVICE_TABLE(of, spidev_dt_ids);
 #endif
 
+static inline ssize_t spidev_sync_write_read(struct spidev_data *spidev, size_t tx_len)
+{
+        struct spi_transfer     t = {
+                        .tx_buf         = spidev->tx_buffer,
+                        .rx_buf         = spidev->rx_buffer,
+                        .len            = tx_len,
+                        .speed_hz       = spidev->speed_hz,
+                };
+        struct spi_message      m;
+
+        spi_message_init(&m);
+        spi_message_add_tail(&t, &m);
+        return spidev_sync(spidev, &m);
+}
+
 #ifdef CONFIG_ACPI
 
 /* Dummy SPI devices not to be used in production systems */
@@ -746,6 +762,10 @@ static int spidev_probe(struct spi_device *spi)
 	if (!spidev)
 		return -ENOMEM;
 
+	gSpidev = kzalloc(sizeof(*spidev), GFP_KERNEL);
+        if (!gSpidev)
+                return -ENOMEM;
+
 	/* Initialize the driver data */
 	spidev->spi = spi;
 	spin_lock_init(&spidev->spi_lock);
@@ -783,8 +803,34 @@ static int spidev_probe(struct spi_device *spi)
 	else
 		kfree(spidev);
 
+	memcpy(gSpidev, spidev, sizeof(struct spidev_data));
+        gSpidev->tx_buffer = kmalloc(10, GFP_KERNEL);
+        gSpidev->rx_buffer = kmalloc(10, GFP_KERNEL);
+
+        gSpidev->tx_buffer[0]=0x60;
+        gSpidev->tx_buffer[1]=0x0B;
+        gSpidev->tx_buffer[2]=0xFF;
+        spidev_sync_write(gSpidev,3);
+        spidev_sync_read(gSpidev,2);
+
 	return status;
 }
+
+int spidev_testWrite(unsigned char *txbuffer,unsigned char *rxbuffer, int len)
+{
+        //int i=0;
+
+        if(len > 10)
+                return -1;
+        memcpy(gSpidev->tx_buffer, txbuffer, len);
+//      spidev_sync_write(gSpidev,len);
+        spidev_sync_write_read(gSpidev, len);
+//      spidev_sync_read(gSpidev,len);
+        memcpy(rxbuffer,gSpidev->rx_buffer, len);
+
+        return 0;
+}
+EXPORT_SYMBOL(spidev_testWrite);
 
 static int spidev_remove(struct spi_device *spi)
 {

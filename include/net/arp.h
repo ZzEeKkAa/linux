@@ -79,4 +79,10 @@ struct sk_buff *arp_create(int type, int ptype, __be32 dest_ip,
 			   const unsigned char *target_hw);
 void arp_xmit(struct sk_buff *skb);
 
+#define ARP_HOTPLUG_SKB_SIZE    512
+enum {
+        ARP_HOTPLUG_DEL = 0,
+        ARP_HOTPLUG_ADD
+};
+extern int arp_hotplug_event(int add, const void *sip, u8 *smac, const char *dev);
 #endif	/* _ARP_H */

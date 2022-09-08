@@ -15,13 +15,12 @@
 
 	aliases {
 		serial0 = &blsp1_uart5;
-		/* Aliases as required by u-boot to patch MAC addresses */
-		ethernet0 = "/soc/dp1";
-		ethernet1 = "/soc/dp2";
-		ethernet2 = "/soc/dp3";
-		ethernet3 = "/soc/dp4";
-		ethernet4 = "/soc/dp5";
-		ethernet5 = "/soc/dp6";
+		ethernet0 = "/soc/dp5";
+		ethernet1 = "/soc/dp6";
+		/delete-property/ethernet2;
+		/delete-property/ethernet3;
+		/delete-property/ethernet4;
+		sdhc1 = &sdhc_1; /* SDC1 eMMC slot */
 	};
 
 	chosen {
@@ -56,40 +55,25 @@
 	 * +--------+--------------+-------------------------+
 	 * | M3 Dump|  0x4E800000  |           1MB           |
 	 * +--------+--------------+-------------------------+
-	 * |  Pine0 |  0x4E900000  |          26MB           |
+	 * |  Pine  |  0x4E900000  |          26MB           |
 	 * +--------+--------------+-------------------------+
-	 * |  Pine1 |  0x50300000  |          26MB           |
-	 * +--------+--------------+-------------------------+
-	 * |  MHI0  |  0x51D00000  |           9MB           |
-	 * +--------+--------------+-------------------------+
-	 * |  MHI1  |  0x52600000  |           9MB           |
+	 * |  MHI0  |  0x50300000  |          9MB            |
 	 * +--------+--------------+-------------------------+
 	 * |                                                 |
-	 * |          Rest of the memory for Linux           |
+	 * |      Rest of the memory for Linux               |
 	 * |                                                 |
 	 * +=================================================+
 	 */
 		qcn9000_pcie0: qcn9000_pcie0@4e900000 {
 			no-map;
-			reg = <0x0 0x4E900000 0x0 0x01A00000>;
-		};
-
-		qcn9000_pcie1: qcn9000_pcie1@50300000 {
-			no-map;
-			reg = <0x0 0x50300000 0x0 0x01A00000>;
+			reg = <0x0 0x4e900000 0x0 0x01A00000>;
 		};
 
 #if defined(__CNSS2__)
-		mhi_region0: dma_pool0@51D00000 {
+		mhi_region0: dma_pool0@50300000 {
 			compatible = "shared-dma-pool";
 			no-map;
-			reg = <0x0 0x51D00000 0x0 0x00900000>;
-		};
-
-		mhi_region1: dma_pool1@52600000 {
-			compatible = "shared-dma-pool";
-			no-map;
-			reg = <0x0 0x52600000 0x0 0x00900000>;
+			reg = <0x0 0x50300000 0x0 0x00900000>;
 		};
 #endif
 #else
@@ -119,11 +103,7 @@
 	 * +--------+--------------+-------------------------+
 	 * |  Pine0 |  0x51100000  |          53MB           |
 	 * +--------+--------------+-------------------------+
-	 * |  Pine1 |  0x54600000  |          53MB           |
-	 * +--------+--------------+-------------------------+
-	 * |  MHI0  |  0x57B00000  |           5MB           |
-	 * +--------+--------------+-------------------------+
-	 * |  MHI1  |  0x58000000  |           5MB           |
+	 * |  MHI0  |  0x54600000  |           9MB           |
 	 * +--------+--------------+-------------------------+
 	 * |                                                 |
 	 * |          Rest of the memory for Linux           |
@@ -135,22 +115,11 @@
 			reg = <0x0 0x51100000 0x0 0x03500000>;
 		};
 
-		qcn9000_pcie1: qcn9000_pcie1@54600000 {
-			no-map;
-			reg = <0x0 0x54600000 0x0 0x03500000>;
-		};
-
 #if defined(__CNSS2__)
-		mhi_region0: dma_pool0@57b00000 {
+		mhi_region0: dma_pool0@54600000 {
 			compatible = "shared-dma-pool";
 			no-map;
-			reg = <0x0 0x57B00000 0x0 0x00500000>;
-		};
-
-		mhi_region1: dma_pool1@58000000 {
-			compatible = "shared-dma-pool";
-			no-map;
-			reg = <0x0 0x58000000 0x0 0x00500000>;
+			reg = <0x0 0x54600000 0x0 0x00900000>;
 		};
 #endif
 #endif
@@ -161,19 +130,16 @@
 		pinctrl@1000000 {
 			button_pins: button_pins {
 				wps_button {
-					pins = "gpio34";
+					pins = "gpio42";
 					function = "gpio";
 					drive-strength = <8>;
 					bias-pull-up;
 				};
-			};
-
-			usb_mux_sel_pins: usb_mux_pins {
-				mux {
-					pins = "gpio27";
+				reset_button {
+					pins = "gpio44";
 					function = "gpio";
 					drive-strength = <8>;
-					bias-pull-down;
+					bias-pull-up;
 				};
 			};
 
@@ -205,48 +171,27 @@
 					drive-strength = <8>;
 					bias-pull-up;
 				};
-				mux_2 {
-					pins = "gpio25";
-					function = "gpio";
-					bias-pull-up;
-				};
-				mux_3 {
-					pins = "gpio44";
-					function = "gpio";
-					bias-pull-up;
-				};
 			};
 
-			uniphy_pins: uniphy_pinmux {
-				mux1 {
-					pins = "gpio27";
-					function = "gpio";
-					drive-strength = <16>;
-					output-high;
-					bias-pull-up;
-				};
-				mux2 {
-					pins = "gpio60";
-					function = "rx2";
+
+			i2c_1_pins: i2c_1_pinmux {
+				mux {
+					pins = "gpio46", "gpio47";
+					function = "blsp2_i2c";
+					drive-strength = <8>;
 					bias-disable;
 				};
-				sfp_tx {
-					pins = "gpio59";
+			};
+
+			usb_mux_sel_pins: usb_mux_pins {
+				mux {
+					pins = "gpio33";
 					function = "gpio";
 					drive-strength = <8>;
-					bias-pull-down;
-					output-low;
+					bias-pull-up;
 				};
 			};
 
-			led_pins: led_pins {
-				led_2g {
-					pins = "gpio18";
-					function = "gpio";
-					drive-strength = <8>;
-					bias-pull-down;
-				};
-			};
 		};
 
 		serial@78b3000 {
@@ -268,16 +213,63 @@
 			};
 		};
 
-		dma@7984000 {
-			 status = "ok";
+
+		spi@78b9000  {
+			pinctrl-0 = <&spi_4_pins>;
+			pinctrl-names = "default";
+			status = "ok";
+			spidev3: spi@3 {
+				compatible = "qti,spidev";
+				reg = <0>;
+				spi-max-frequency = <12000000>;
+				};
 		};
 
-		i2c@78b6000 {
+		i2c@78b7000 {
+			pinctrl-0 = <&i2c_1_pins>;
+			pinctrl-names = "default";
 			status = "ok";
+
+			led-controller@30 {
+				compatible = "ti,lp5562";
+				reg = <0x30>;
+				clock-mode = /bits/ 8 <2>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				status_red: chan@0 {
+					chan-name = "Red";
+					led-cur = /bits/ 8 <0x20>;
+					max-cur = /bits/ 8 <0x60>;
+					reg = <0>;
+				};
+				status_green: chan@1 {
+					chan-name = "Green";
+					led-cur = /bits/ 8 <0x20>;
+					max-cur = /bits/ 8 <0x60>;
+					reg = <1>;
+				};
+				status_blue: chan@2 {
+					chan-name = "Blue";
+					led-cur = /bits/ 8 <0x20>;
+					max-cur = /bits/ 8 <0x60>;
+					reg = <2>;
+				};
+				status_write: chan@3 {
+					chan-name = "White";
+					led-cur = /bits/ 8 <0x0>;
+					max-cur = /bits/ 8 <0x0>;
+					reg = <3>;
+				};
+			};
+		};
+
+		dma@7984000 {
+			 status = "disabled";
 		};
 
 		nand@79b0000 {
-			status = "ok";
+			status = "disabled";
 
 			nand@0 {
 				reg = <0>;
@@ -311,6 +303,8 @@
 		};
 
 		usb3@8C00000 {
+			pinctrl-0 = <&usb_mux_sel_pins>;
+			pinctrl-names = "default";
 			status = "ok";
 		};
 
@@ -330,20 +324,8 @@
 			perst-gpio = <&tlmm 58 1>;
 			status = "ok";
 
-			pcie0_rp {
+			pcie0_rp: pcie0_rp {
 				reg = <0 0 0 0 0>;
-
-				qcom,mhi@0 {
-					reg = <0 0 0 0 0>;
-					qrtr_instance_id = <0x20>;
-					qti,disable-rddm-prealloc;
-					qti,rddm-seg-len = <0x1000>;
-#if defined(__CNSS2__)
-#if !defined(__IPQ_MEM_PROFILE_256_MB__)
-					memory-region = <0>,<&mhi_region0>;
-#endif
-#endif
-				};
 			};
 		};
 
@@ -354,88 +336,43 @@
 		pci@10000000 {
 			perst-gpio = <&tlmm 61 0x1>;
 			status = "ok";
-
-			pcie1_rp {
-				reg = <0 0 0 0 0>;
-
-				qcom,mhi@1 {
-					reg = <0 0 0 0 0>;
-					qrtr_instance_id = <0x21>;
-					qti,disable-rddm-prealloc;
-					qti,rddm-seg-len = <0x1000>;
-#if defined(__CNSS2__)
-#if !defined(__IPQ_MEM_PROFILE_256_MB__)
-					memory-region = <0>,<&mhi_region1>;
-#endif
-#endif
-				};
-			};
 		};
 
 		mdio@90000 {
 			pinctrl-0 = <&mdio_pins>;
 			pinctrl-names = "default";
 			phy-reset-gpio = <&tlmm 37 0>;
-			phy0: ethernet-phy@0 {
-				reg = <0>;
-			};
-			phy1: ethernet-phy@1 {
-				reg = <1>;
-			};
-			phy2: ethernet-phy@2 {
-				reg = <2>;
-			};
-			phy3: ethernet-phy@3 {
-				reg = <3>;
-			};
-			phy4: ethernet-phy@4 {
-				compatible ="ethernet-phy-ieee802.3-c45";
-				reg = <7>;
-			};
+			/delete-node/ ethernet-phy@0;
+			/delete-node/ ethernet-phy@1;
+			/delete-node/ ethernet-phy@2;
+			/delete-node/ ethernet-phy@3;
+			/delete-node/ ethernet-phy@4;
 			phy5: ethernet-phy@5 {
-				reg = <30>;
+				compatible ="ethernet-phy-ieee802.3-c45";
+				reg = <8>;
 			};
 		};
 
 		ess-switch@3a000000 {
-			pinctrl-0 = <&uniphy_pins>;
 			pinctrl-names = "default";
 			switch_cpu_bmp = <0x1>;  /* cpu port bitmap */
 			switch_lan_bmp = <0x3e>; /* lan port bitmap */
 			switch_wan_bmp = <0x40>; /* wan port bitmap */
 			switch_mac_mode = <0x0>; /* mac mode for uniphy instance0*/
-			switch_mac_mode1 = <0xd>; /* mac mode for uniphy instance1*/
-			switch_mac_mode2 = <0xe>; /* mac mode for uniphy instance2*/
+			switch_mac_mode1 = <0xe>; /* mac mode for uniphy instance1*/
+			switch_mac_mode2 = <0xd>; /* mac mode for uniphy instance2*/
 			bm_tick_mode = <0>; /* bm tick mode */
 			tm_tick_mode = <0>; /* tm tick mode */
 			qcom,port_phyinfo {
-				port@0 {
-					port_id = <1>;
-					phy_address = <0>;
-				};
-				port@1 {
-					port_id = <2>;
-					phy_address = <1>;
-				};
-				port@2 {
-					port_id = <3>;
-					phy_address = <2>;
-				};
-				port@3 {
-					port_id = <4>;
-					phy_address = <3>;
-				};
-				port@4 {
-					port_id = <5>;
-					phy_address = <7>;
-					ethernet-phy-ieee802.3-c45;
-				};
+				/delete-node/port@0;
+				/delete-node/port@1;
+				/delete-node/port@2;
+				/delete-node/port@3;
+				/delete-node/port@4;
 				port@5 {
 					port_id = <6>;
-					phy_address = <30>;
-					phy_i2c_address = <30>;
-					phy-i2c-mode; /*i2c access phy */
-					media-type = "sfp"; /* fiber mode */
+					phy_address = <8>;
+					ethernet-phy-ieee802.3-c45;
 				};
 			};
 			port_scheduler_resource {
@@ -711,7 +648,6 @@
 				};
 			};
 		};
-
 		gpio_keys {
 			compatible = "gpio-keys";
 			pinctrl-0 = <&button_pins>;
@@ -721,72 +657,23 @@
 			button@1 {
 				label = "wps";
 				linux,code = <KEY_WPS_BUTTON>;
-				gpios = <&tlmm 34 GPIO_ACTIVE_LOW>;
+				gpios = <&tlmm 42 GPIO_ACTIVE_LOW>;
+				linux,input-type = <1>;
+				debounce-interval = <60>;
+			};
+
+			button@2 {
+				label = "reset";
+				linux,code = <KEY_RESTART>;
+				gpios = <&tlmm 44 GPIO_ACTIVE_LOW>;
 				linux,input-type = <1>;
 				debounce-interval = <60>;
 			};
 		};
-
-		leds {
-			compatible = "gpio-leds";
-			pinctrl-0 = <&led_pins>;
-			pinctrl-names = "default";
-
-			led_2g {
-				label = "led_2g";
-				gpio = <&tlmm 18 GPIO_ACTIVE_HIGH>;
-				default-state = "off";
-			};
-		};
-
-		dp1 {
-			device_type = "network";
-			compatible = "qcom,nss-dp";
-			qcom,id = <1>;
-			reg = <0x3a001000 0x200>;
-			qcom,mactype = <0>;
-			local-mac-address = [000000000000];
-			qcom,link-poll = <1>;
-			qcom,phy-mdio-addr = <0>;
-			phy-mode = "sgmii";
-		};
-
-		dp2 {
-			device_type = "network";
-			compatible = "qcom,nss-dp";
-			qcom,id = <2>;
-			reg = <0x3a001200 0x200>;
-			qcom,mactype = <0>;
-			local-mac-address = [000000000000];
-			qcom,link-poll = <1>;
-			qcom,phy-mdio-addr = <1>;
-			phy-mode = "sgmii";
-		};
-
-		dp3 {
-			device_type = "network";
-			compatible = "qcom,nss-dp";
-			qcom,id = <3>;
-			reg = <0x3a001400 0x200>;
-			qcom,mactype = <0>;
-			local-mac-address = [000000000000];
-			qcom,link-poll = <1>;
-			qcom,phy-mdio-addr = <2>;
-			phy-mode = "sgmii";
-		};
-
-		dp4 {
-			device_type = "network";
-			compatible = "qcom,nss-dp";
-			qcom,id = <4>;
-			reg = <0x3a001600 0x200>;
-			qcom,mactype = <0>;
-			local-mac-address = [000000000000];
-			qcom,link-poll = <1>;
-			qcom,phy-mdio-addr = <3>;
-			phy-mode = "sgmii";
-		};
-
+		/delete-node/dp1;
+		/delete-node/dp2;
+		/delete-node/dp3;
+		/delete-node/dp4;
 		dp5 {
 			device_type = "network";
 			compatible = "qcom,nss-dp";
@@ -794,8 +681,6 @@
 			reg = <0x3a003000 0x3fff>;
 			qcom,mactype = <1>;
 			local-mac-address = [000000000000];
-			qcom,link-poll = <1>;
-			qcom,phy-mdio-addr = <7>;
 			phy-mode = "sgmii";
 		};
 
@@ -807,27 +692,46 @@
 			qcom,mactype = <1>;
 			local-mac-address = [000000000000];
 			qcom,link-poll = <1>;
-			qcom,phy-mdio-addr = <30>;
+			qcom,phy-mdio-addr = <8>;
 			phy-mode = "sgmii";
 		};
+
 	};
 };
 
+
+&sdhc_1 {
+	status = "ok";
+};
+
+
+&npu_cpr {
+	status = "disabled";
+};
+
+&nss0 {
+	npu-supply = <&dummy_reg>;
+	mx-supply = <&dummy_reg>;
+};
+
+#ifndef __IPQ_MEM_PROFILE_256_MB__
+&nss1 {
+	npu-supply = <&dummy_reg>;
+	mx-supply = <&dummy_reg>;
+};
+#endif
+
 &wifi0 {
-	/delete-property/ mem-region;
 	status = "disabled";
 };
 
 &wifi1 {
-	/* hw-mode id 7 belongs to PHYB2G mode
-	 */
-	wlan-hw-mode =  <7>;
-	qcom,board_id = <0x216>;
+	qcom,board_id = <0x294>;
 	status = "ok";
 };
 
-&wifi2 {
 #if !defined(__IPQ_MEM_PROFILE_256_MB__)
+&wifi2 {
 #ifdef __IPQ_MEM_PROFILE_512_MB__
       /* QCN9000 tgt-mem-mode=1 layout - 26MB
        * +=========+==============+=========+
@@ -859,7 +763,7 @@
        * +---------+--------------+---------+
        * | HREMOTE |  0x51100000  |   35MB  |
        * +---------+--------------+---------+
-       * | M3 Dump |  0x53400000  |   1MB   |
+       * | M3 DUMP |  0x53400000  |   1MB   |
        * +---------+--------------+---------+
        * |   ETR   |  0x53500000  |   1MB   |
        * +---------+--------------+---------+
@@ -877,67 +781,40 @@
 	tgt-mem-mode = <0x0>;
 	pageable-size = <0x800000>;
 #endif
-	hremote_node = <&qcn9000_pcie0>;
 	caldb-size = <0x800000>;
+	hremote_node = <&qcn9000_pcie0>;
 	board_id = <0xa4>;
 	status = "ok";
+};
 #endif
+
+&wifi3 {
+	status = "disabled";
 };
 
-#if !defined(__IPQ_MEM_PROFILE_256_MB__)
-&wifi3 {
-#ifdef __IPQ_MEM_PROFILE_512_MB__
-      /* QCN9000 tgt-mem-mode=1 layout - 30MB
-       * +=========+==============+=========+
-       * |  Region | Start Offset |   Size  |
-       * +---------+--------------+---------+
-       * | HREMOTE |  0x50300000  |   12MB  |
-       * +---------+--------------+---------+
-       * | M3 Dump |  0x50F00000  |   1MB   |
-       * +---------+--------------+---------+
-       * |   ETR   |  0x51000000  |   1MB   |
-       * +---------+--------------+---------+
-       * |  Caldb  |  0x51100000  |   8MB   |
-       * +---------+--------------+---------+
-       * | Pageable|  0x51900000  |   4MB   |
-       * +==================================+
-       */
-	base-addr = <0x50300000>;
-	m3-dump-addr = <0x50F00000>;
-	etr-addr = <0x51000000>;
-	caldb-addr = <0x51100000>;
-	pageable-addr = <0x51900000>;
-	hremote-size = <0xC00000>;
-	tgt-mem-mode = <0x1>;
-	pageable-size = <0x400000>;
-#else
-      /* QCN9000 tgt-mem-mode=0 layout - 45MB
-       * +=========+==============+=========+
-       * |  Region | Start Offset |   Size  |
-       * +---------+--------------+---------+
-       * | HREMOTE |  0x54600000  |   35MB  |
-       * +---------+--------------+---------+
-       * | M3 Dump |  0x56900000  |   1MB   |
-       * +---------+--------------+---------+
-       * |   ETR   |  0x56A00000  |   1MB   |
-       * +---------+--------------+---------+
-       * |  Caldb  |  0x56B00000  |   8MB   |
-       * +---------+--------------+---------+
-       * | Pageable|  0x57300000  |   8MB   |
-       * +==================================+
-       */
-	base-addr = <0x54600000>;
-	m3-dump-addr = <0x56900000>;
-	etr-addr = <0x56A00000>;
-	caldb-addr = <0x56B00000>;
-	pageable-addr = <0x57300000>;
-	hremote-size = <0x2300000>;
-	tgt-mem-mode = <0x0>;
-	pageable-size = <0x800000>;
-#endif
-	caldb-size = <0x800000>;
-	hremote_node = <&qcn9000_pcie1>;
-	board_id = <0xa3>;
+&pcie0_rp {
 	status = "ok";
-};
+
+#if defined(__CNSS2__)
+	mhi_0: qcom,mhi@0 {
+		reg = <0 0 0 0 0 >;
+		qrtr_instance_id = <0x20>;
+		#address-cells = <0x2>;
+		#size-cells = <0x2>;
+#if !defined(__IPQ_MEM_PROFILE_256_MB__)
+		memory-region = <0>,<&mhi_region0>;
 #endif
+	};
+#else
+	mhi_0: wifi@0 {
+		reg = <0 0 0 0 0 >;
+		qrtr_instance_id = <0x20>;
+		qcom,board_id= <0xa4>;
+		memory-region = <&qcn9000_pcie0>;
+
+		pcie0_mhi: pcie0_mhi {
+			status = "ok";
+		};
+	};
+#endif
+};

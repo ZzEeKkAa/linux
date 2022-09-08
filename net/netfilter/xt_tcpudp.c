@@ -90,6 +90,9 @@ static bool tcp_mt(const struct sk_buff *skb, struct xt_action_param *par)
 		   can't.  Hence, no choice but to drop. */
 		pr_debug("Dropping evil TCP offset=0 tinygram.\n");
 		par->hotdrop = true;
+		const struct ipv6hdr *ipv6h;
+		ipv6h = ipv6_hdr(skb);
+		printk_ratelimited(KERN_WARNING "[FW] detect fragment attack with invalid tcp header from %pI6c\n", &ipv6h->saddr);
 		return false;
 	}
 

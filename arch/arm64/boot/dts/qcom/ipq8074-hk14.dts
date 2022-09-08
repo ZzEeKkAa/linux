@@ -16,12 +16,12 @@
 
 	aliases {
 		serial0 = &blsp1_uart5;
-		/* Aliases as required by u-boot to patch MAC addresses */
-		ethernet0 = "/soc/dp1";
-		ethernet1 = "/soc/dp2";
-		ethernet2 = "/soc/dp3";
-		ethernet3 = "/soc/dp4";
-		ethernet4 = "/soc/dp5";
+		ethernet0 = "/soc/dp5";
+		ethernet1 = "/soc/dp6";
+		/delete-property/ethernet2;
+		/delete-property/ethernet3;
+		/delete-property/ethernet4;
+		sdhc1 = &sdhc_1; /* SDC1 eMMC slot */
 	};
 
 	chosen {
@@ -131,7 +131,13 @@
 		pinctrl@1000000 {
 			button_pins: button_pins {
 				wps_button {
-					pins = "gpio34";
+					pins = "gpio42";
+					function = "gpio";
+					drive-strength = <8>;
+					bias-pull-up;
+				};
+				reset_button {
+					pins = "gpio44";
 					function = "gpio";
 					drive-strength = <8>;
 					bias-pull-up;
@@ -166,36 +172,26 @@
 					drive-strength = <8>;
 					bias-pull-up;
 				};
-				mux_2 {
-					pins = "gpio44";
-					function = "gpio";
-					bias-pull-up;
-				};
 			};
 
-			uniphy_pins: uniphy_pinmux {
+			i2c_1_pins: i2c_1_pinmux {
 				mux {
-					pins = "gpio60";
-					function = "rx2";
+					pins = "gpio46", "gpio47";
+					function = "blsp2_i2c";
+					drive-strength = <8>;
 					bias-disable;
 				};
 			};
 
-			led_pins: led_pins {
-				led_2g {
-					pins = "gpio42";
+			usb_mux_sel_pins: usb_mux_pins {
+				mux {
+					pins = "gpio33";
 					function = "gpio";
 					drive-strength = <8>;
-					bias-pull-down;
-				};
-
-				led_5g {
-					pins = "gpio43";
-					function = "gpio";
-					drive-strength = <8>;
-					bias-pull-down;
+					bias-pull-up;
 				};
 			};
+
 		};
 
 		serial@78b3000 {
@@ -217,13 +213,62 @@
 			};
 		};
 
+		spi@78b9000  {
+			pinctrl-0 = <&spi_4_pins>;
+			pinctrl-names = "default";
+			status = "ok";
+			spidev3: spi@3 {
+				compatible = "qti,spidev";
+				reg = <0>;
+				spi-max-frequency = <12000000>;
+				};
+		};
+
+		i2c@78b7000 {
+			pinctrl-0 = <&i2c_1_pins>;
+			pinctrl-names = "default";
+			status = "ok";
+
+			led-controller@30 {
+				compatible = "ti,lp5562";
+				reg = <0x30>;
+				clock-mode = /bits/ 8 <2>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				status_red: chan@0 {
+					chan-name = "Red";
+					led-cur = /bits/ 8 <0x20>;
+					max-cur = /bits/ 8 <0x60>;
+					reg = <0>;
+				};
+				status_green: chan@1 {
+					chan-name = "Green";
+					led-cur = /bits/ 8 <0x20>;
+					max-cur = /bits/ 8 <0x60>;
+					reg = <1>;
+				};
+				status_blue: chan@2 {
+					chan-name = "Blue";
+					led-cur = /bits/ 8 <0x20>;
+					max-cur = /bits/ 8 <0x60>;
+					reg = <2>;
+				};
+				status_write: chan@3 {
+					chan-name = "White";
+					led-cur = /bits/ 8 <0x0>;
+					max-cur = /bits/ 8 <0x0>;
+					reg = <3>;
+				};
+			};
+		};
+
 		dma@7984000 {
-			 status = "ok";
+			 status = "disabled";
 		};
 
 		nand@79b0000 {
-			status = "ok";
-
+			status = "disabled";
 			nand@0 {
 				reg = <0>;
 				#address-cells = <1>;
@@ -244,6 +289,20 @@
 		};
 
 		usb3@8A00000 {
+			status = "ok";
+		};
+
+		qusb@59000 {
+			status = "ok";
+		};
+
+		ssphy@58000 {
+			status = "ok";
+		};
+
+		usb3@8C00000 {
+			pinctrl-0 = <&usb_mux_sel_pins>;
+			pinctrl-names = "default";
 			status = "ok";
 		};
 
@@ -281,58 +340,37 @@
 			pinctrl-0 = <&mdio_pins>;
 			pinctrl-names = "default";
 			phy-reset-gpio = <&tlmm 37 0>;
-			phy0: ethernet-phy@0 {
-				reg = <0>;
-			};
-			phy1: ethernet-phy@1 {
-				reg = <1>;
-			};
-			phy2: ethernet-phy@2 {
-				reg = <2>;
-			};
-			phy3: ethernet-phy@3 {
-				reg = <3>;
-			};
-			phy4: ethernet-phy@4 {
-				reg = <4>;
-			};
+			/delete-node/ ethernet-phy@0;
+			/delete-node/ ethernet-phy@1;
+			/delete-node/ ethernet-phy@2;
+			/delete-node/ ethernet-phy@3;
+			/delete-node/ ethernet-phy@4;
 			phy5: ethernet-phy@5 {
 				compatible ="ethernet-phy-ieee802.3-c45";
-				reg = <7>;
+				reg = <8>;
 			};
+
 		};
 
 		ess-switch@3a000000 {
-			pinctrl-0 = <&uniphy_pins>;
 			pinctrl-names = "default";
 			switch_cpu_bmp = <0x1>;  /* cpu port bitmap */
-			switch_lan_bmp = <0x1e>; /* lan port bitmap */
+			switch_lan_bmp = <0x3e>; /* lan port bitmap */
 			switch_wan_bmp = <0x40>; /* wan port bitmap */
 			switch_mac_mode = <0x0>; /* mac mode for uniphy instance0*/
-			switch_mac_mode1 = <0xff>; /* mac mode for uniphy instance1*/
+			switch_mac_mode1 = <0xe>; /* mac mode for uniphy instance1*/
 			switch_mac_mode2 = <0xd>; /* mac mode for uniphy instance2*/
 			bm_tick_mode = <0>; /* bm tick mode */
 			tm_tick_mode = <0>; /* tm tick mode */
 			qcom,port_phyinfo {
-				port@0 {
-					port_id = <1>;
-					phy_address = <0>;
-				};
-				port@1 {
-					port_id = <2>;
-					phy_address = <1>;
-				};
-				port@2 {
-					port_id = <3>;
-					phy_address = <2>;
-				};
-				port@3 {
-					port_id = <4>;
-					phy_address = <3>;
-				};
-				port@4 {
+				/delete-node/port@0;
+				/delete-node/port@1;
+				/delete-node/port@2;
+				/delete-node/port@3;
+				/delete-node/port@4;
+				port@5 {
 					port_id = <6>;
-					phy_address = <7>;
+					phy_address = <8>;
 					ethernet-phy-ieee802.3-c45;
 				};
 			};
@@ -618,79 +656,35 @@
 			button@1 {
 				label = "wps";
 				linux,code = <KEY_WPS_BUTTON>;
-				gpios = <&tlmm 34 GPIO_ACTIVE_LOW>;
+				gpios = <&tlmm 42 GPIO_ACTIVE_LOW>;
+				linux,input-type = <1>;
+				debounce-interval = <60>;
+			};
+
+			button@2 {
+				label = "reset";
+				linux,code = <KEY_RESTART>;
+				gpios = <&tlmm 44 GPIO_ACTIVE_LOW>;
 				linux,input-type = <1>;
 				debounce-interval = <60>;
 			};
 		};
 
-		leds {
-			compatible = "gpio-leds";
-			pinctrl-0 = <&led_pins>;
-			pinctrl-names = "default";
-
-			led_2g {
-				label = "led_2g";
-				gpio = <&tlmm 42 GPIO_ACTIVE_HIGH>;
-				default-state = "off";
-			};
-
-			led_5g {
-				label = "led_5g";
-				gpio = <&tlmm 43 GPIO_ACTIVE_HIGH>;
-				default-state = "off";
-			};
-		};
-
-		dp1 {
-			device_type = "network";
-			compatible = "qcom,nss-dp";
-			qcom,id = <1>;
-			reg = <0x3a001000 0x200>;
-			qcom,mactype = <0>;
-			local-mac-address = [000000000000];
-			qcom,link-poll = <1>;
-			qcom,phy-mdio-addr = <0>;
-			phy-mode = "sgmii";
-		};
-
-		dp2 {
-			device_type = "network";
-			compatible = "qcom,nss-dp";
-			qcom,id = <2>;
-			reg = <0x3a001200 0x200>;
-			qcom,mactype = <0>;
-			local-mac-address = [000000000000];
-			qcom,link-poll = <1>;
-			qcom,phy-mdio-addr = <1>;
-			phy-mode = "sgmii";
-		};
-
-		dp3 {
-			device_type = "network";
-			compatible = "qcom,nss-dp";
-			qcom,id = <3>;
-			reg = <0x3a001400 0x200>;
-			qcom,mactype = <0>;
-			local-mac-address = [000000000000];
-			qcom,link-poll = <1>;
-			qcom,phy-mdio-addr = <2>;
-			phy-mode = "sgmii";
-		};
-
-		dp4 {
-			device_type = "network";
-			compatible = "qcom,nss-dp";
-			qcom,id = <4>;
-			reg = <0x3a001600 0x200>;
-			qcom,mactype = <0>;
-			local-mac-address = [000000000000];
-			qcom,link-poll = <1>;
-			qcom,phy-mdio-addr = <3>;
-			phy-mode = "sgmii";
-		};
-
+		/delete-node/dp1;
+		/delete-node/dp2;
+		/delete-node/dp3;
+		/delete-node/dp4;
 		dp5 {
+			device_type = "network";
+			compatible = "qcom,nss-dp";
+			qcom,id = <5>;
+			reg = <0x3a003000 0x3fff>;
+			qcom,mactype = <1>;
+			local-mac-address = [000000000000];
+			phy-mode = "sgmii";
+		};
+
+		dp6 {
 			device_type = "network";
 			compatible = "qcom,nss-dp";
 			qcom,id = <6>;
@@ -698,10 +692,15 @@
 			qcom,mactype = <1>;
 			local-mac-address = [000000000000];
 			qcom,link-poll = <1>;
-			qcom,phy-mdio-addr = <7>;
+			qcom,phy-mdio-addr = <8>;
 			phy-mode = "sgmii";
 		};
+
 	};
+};
+
+&sdhc_1 {
+	status = "ok";
 };
 
 &npu_cpr {

@@ -56,6 +56,8 @@
  * as well. Or notify me, at least. --ANK
  */
 static const char ip_frag_cache_name[] = "ip4-frags";
+int arc_defrag_log __read_mostly = 0;
+int arc_blockfrag_log __read_mostly = 0;
 
 /* Describe an entry in the "incomplete datagrams" queue. */
 struct ipq {
@@ -67,6 +69,53 @@ struct ipq {
 	unsigned int    rid;
 	struct inet_peer *peer;
 };
+
+static void defragment_attack_warning(struct ipq *qp, struct sk_buff *head)
+{
+	struct tcphdr *tcp_hdr;
+	struct udphdr *udp_hdr;
+	char protocol[20], sport[20], dport[20];
+
+	memset(protocol, 0, sizeof(protocol));
+	memset(sport, 0, sizeof(sport));
+	memset(dport, 0, sizeof(dport));
+
+	if(qp->q.key.v4.protocol == IPPROTO_ICMP)
+		strncpy(protocol, "protocol ICMP", sizeof(protocol));
+	else if(qp->q.key.v4.protocol == IPPROTO_IGMP)
+		strncpy(protocol, "protocol IGMP", sizeof(protocol));
+	else if(qp->q.key.v4.protocol == IPPROTO_TCP)
+	{
+		strncpy(protocol, "protocol TCP", sizeof(protocol));
+		if(head)
+		{
+			tcp_hdr = (struct tcphdr *)skb_transport_header(head);
+			if(tcp_hdr)
+			{
+				snprintf(sport, sizeof(sport), "source port %d", ntohs(tcp_hdr->source));
+				snprintf(dport, sizeof(dport), "dest port %d", ntohs(tcp_hdr->dest));
+			}
+		}
+	}
+	else if(qp->q.key.v4.protocol == IPPROTO_UDP)
+	{
+		strncpy(protocol, "protocol UDP", sizeof(protocol));
+		if(head)
+		{
+			udp_hdr = (struct udphdr *)skb_transport_header(head);
+			if(udp_hdr)
+			{
+				snprintf(sport, sizeof(sport), "source port %d", ntohs(udp_hdr->source));
+				snprintf(dport, sizeof(dport), "dest port %d", ntohs(udp_hdr->dest));
+			}
+		}
+	}
+
+	if(arc_defrag_log == 1)
+		printk_ratelimited(KERN_WARNING "[FW] detect defragment error from %pI4 to %pI4 %s %s %s\n", &qp->q.key.v4.saddr, &qp->q.key.v4.daddr, protocol, sport, dport);
+	if(arc_blockfrag_log == 1)
+		printk_ratelimited(KERN_WARNING "[FW] block fragment from %pI4 to %pI4 %s %s %s\n", &qp->q.key.v4.saddr, &qp->q.key.v4.daddr, protocol, sport, dport);
+}
 
 static u8 ip4_frag_ecn(u8 tos)
 {
@@ -187,6 +236,7 @@ static void ip_expire(struct timer_list *t)
 
 	spin_unlock(&qp->q.lock);
 	icmp_send(head, ICMP_TIME_EXCEEDED, ICMP_EXC_FRAGTIME, 0);
+	defragment_attack_warning(qp, head);
 	goto out_rcu_unlock;
 
 out:
@@ -239,7 +289,14 @@ static int ip_frag_too_far(struct ipq *qp)
 	rc = qp->q.fragments_tail && (end - start) > max;
 
 	if (rc)
+	{
+	
+		struct sk_buff *head;
+		head = inet_frag_pull_head(&qp->q);
+		defragment_attack_warning(qp, head);
+		kfree_skb(head);
 		__IP_INC_STATS(qp->q.fqdir->net, IPSTATS_MIB_REASMFAILS);
+	}
 
 	return rc;
 }
@@ -407,6 +464,7 @@ static int ip_frag_reasm(struct ipq *qp, struct sk_buff *skb,
 	void *reasm_data;
 	int len, err;
 	u8 ecn;
+	struct sk_buff *head;
 
 	ipq_kill(qp);
 
@@ -466,6 +524,10 @@ out_nomem:
 out_oversize:
 	net_info_ratelimited("Oversized IP packet from %pI4\n", &qp->q.key.v4.saddr);
 out_fail:
+
+	head = inet_frag_pull_head(&qp->q);
+	defragment_attack_warning(qp, head);
+	kfree_skb(head);
 	__IP_INC_STATS(net, IPSTATS_MIB_REASMFAILS);
 	return err;
 }
@@ -490,10 +552,17 @@ int ip_defrag(struct net *net, struct sk_buff *skb, u32 user)
 		ret = ip_frag_queue(qp, skb);
 
 		spin_unlock(&qp->q.lock);
+		if(arc_defrag_log == 1)
+			printk_ratelimited(KERN_WARNING "[FW] detect defragment error from %pI4\n", &qp->q.key.v4.saddr);
+		if(arc_blockfrag_log == 1)
+			printk_ratelimited(KERN_WARNING "[FW] block fragment from %pI4\n", &qp->q.key.v4.saddr);
 		ipq_put(qp);
 		return ret;
 	}
-
+	if(arc_defrag_log == 1)
+		printk_ratelimited(KERN_WARNING "[FW] detect defragment error\n");
+	if(arc_blockfrag_log == 1)
+		printk_ratelimited(KERN_WARNING "[FW] block fragment\n");
 	__IP_INC_STATS(net, IPSTATS_MIB_REASMFAILS);
 	kfree_skb(skb);
 	return -ENOMEM;
@@ -570,6 +639,20 @@ static struct ctl_table ip4_frags_ns_ctl_table[] = {
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec_minmax,
 		.extra1		= &dist_min,
+	},
+	{
+		.procname       = "arc_ipfrag_log",
+		.data           = &arc_defrag_log,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec,
+	},
+	{
+		.procname       = "arc_blockfrag_log",
+		.data           = &arc_blockfrag_log,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec,
 	},
 	{ }
 };
